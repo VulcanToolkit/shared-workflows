@@ -40,7 +40,7 @@ env:
     GOOGLE_CLOUD_LOCATION: ${{ vars.VULCAN_GOOGLE_CLOUD_LOCATION || 'us-central1' }}
     GOOGLE_CLOUD_PROJECT: ${{ vars.VULCAN_GOOGLE_CLOUD_PROJECT || 'sinclair-nsfsafeose25-57a9' }}
     USE_VERTEX_AI: ${{ vars.VULCAN_USE_VERTEX_AI == 'true' }}
-    VULCAN_EXTENSION_SHA: aa23ce25d03c0195c6adb16d50044ab31a7b9a88
+    VULCAN_EXTENSION_SHA: 4f5b351d1ff1053b36b8b955c5f2b3f02b1a751e
 
 jobs:
     start-review:
