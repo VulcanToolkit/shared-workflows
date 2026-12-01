@@ -1,6 +1,5 @@
 ---
 name: 🔎 Vulcan Review
-description: Review PR and commit code for consistency
 
 on:
     workflow_call:
@@ -21,6 +20,8 @@ on:
                 default: false
         secrets:
             gemini_api_key:
+                required: true
+            vulcan_api_key:
                 required: true
 
 concurrency:
@@ -56,6 +57,12 @@ jobs:
             - name: Get PR Commits
               id: get-pr-commits
               uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
+              env:
+                  API_KEY: ${{ secrets.vulcan_api_key }}
+                  API_URL: https://$GOOGLE_CLOUD_LOCATION-$GOOGLE_CLOUD_PROJECT.cloudfunctions.net/filter_reviewed_commits
+                  PULL_NUM: ${{ github.event.pull_request.number || github.event.issue.number }}
+                  REPO_NAME: ${{ github.event.repository.name }}
+                  REPO_OWNER: ${{ github.repository_owner }}
               with:
                   github-token: ${{ github.token }}
                   result-encoding: string
@@ -66,19 +73,33 @@ jobs:
                           pull_number: context.payload.pull_request ? context.payload.pull_request.number : context.payload.issue.number,
                       };
 
-                      // We are intentionally not handling pagination here to
-                      // limit the maximum number of reviewed commits.
+                      const { data: pr } = await github.rest.pulls.get(params);
+                      const commits = await github.paginate(
+                          github.rest.pulls.listCommits,
+                          { ...params, per_page: 100 }
+                      );
+
+                      // Check which commits have never been reviewed.
+                      const api_url = process.env.API_URL + `?repo_owner=${REPO_OWNER}&repo_name=${REPO_NAME}&pull_num=${PULL_NUM}`;
+                      const { commits: unreviewed } = await fetch(api_url, {
+                          method: 'POST',
+                          headers: {
+                              'Authorization': 'Bearer ' + process.env.API_KEY,
+                              'Content-Type': 'application/json'
+                          },
+                          body: JSON.stringify({
+                              commits: commits.map(x => x.sha)
+                          })
+                      });
+
+                      // Enforce a limit of 50 commits to review.
                       // This is necessary to avoid exceeding the 256 limit
                       // on matrix strategy tasks (50 commits x 5 repetitions).
-                      // The generated report will alert the user to this limitation.
-                      const { data: commits } = await github.rest.pulls.listCommits({ ...params, per_page: 50 });
-
-                      // List of hashes for the matrix strategy
-                      core.setOutput("commit-hashes", JSON.stringify(commits.map(x => x.sha)))
-
-                      // Map of hash to commit information for reporting
-                      const commit_map = Object.fromEntries(commits.map(x => [x.sha, x]));
-                      core.setOutput("commits", JSON.stringify(commit_map))
+                      // The generated report will alert the user if any have not been reviewed.
+                      core.setOutput('commit-hashes', JSON.stringify(unreviewed.slice(0, 50)));
+                      core.setOutput('commits', JSON.stringify(
+                        Object.fromEntries(commits.map(x => [x.sha, x]))
+                      ));
 
     pr-review:
         needs: start-review
@@ -206,13 +227,14 @@ jobs:
             - name: Post to report-generation service
               env:
                   ARTIFACT_ID: ${{ steps.upload-artifact.outputs.artifact-id }}
+                  API_KEY: ${{ secrets.vulcan_api_key }}
                   PULL_NUM: ${{ github.event.pull_request.number || github.event.issue.number }}
                   REPO_NAME: ${{ github.event.repository.name }}
                   REPO_OWNER: ${{ github.repository_owner }}
                   RUN_ID: ${{ github.run_id }}
               run: |
                   args="repo_owner=$REPO_OWNER&repo_name=$REPO_NAME&pull_num=$PULL_NUM&run_id=$RUN_ID&artifact_id=$ARTIFACT_ID"
-                  curl -X POST $CURL_POST_OPTIONS "https://$GOOGLE_CLOUD_LOCATION-$GOOGLE_CLOUD_PROJECT.cloudfunctions.net/load_artifact?$args"
+                  curl -X POST $CURL_POST_OPTIONS -H "Authorization: Bearer $API_KEY" "https://$GOOGLE_CLOUD_LOCATION-$GOOGLE_CLOUD_PROJECT.cloudfunctions.net/load_artifact?$args"
 
     finish-pr-review:
         needs: [start-review, pr-review]
@@ -226,6 +248,7 @@ jobs:
             - name: Fetch PR review report
               id: fetch-pr-report
               env:
+                  API_KEY: ${{ secrets.vulcan_api_key }}
                   GITHUB_TOKEN: ${{ github.token }}
                   PULL_NUM: ${{ github.event.pull_request.number || github.event.issue.number }}
                   REPO_NAME: ${{ github.event.repository.name }}
@@ -234,7 +257,7 @@ jobs:
                   RUN_ID: ${{ github.run_id }}
               run: |
                   args="repo_owner=$REPO_OWNER&repo_name=$REPO_NAME&pull_num=$PULL_NUM&run_id=$RUN_ID"
-                  report=$(curl $CURL_GET_OPTIONS "https://$GOOGLE_CLOUD_LOCATION-$GOOGLE_CLOUD_PROJECT.cloudfunctions.net/make_pr_report?$args")
+                  report=$(curl $CURL_GET_OPTIONS -H "Authorization: Bearer $API_KEY" "https://$GOOGLE_CLOUD_LOCATION-$GOOGLE_CLOUD_PROJECT.cloudfunctions.net/make_pr_report?$args")
                   gh issue comment "$PULL_NUM" --repo "$REPOSITORY" --body "$report"
 
                   if [[ "$report" == *"A review of the individual commits will be conducted."* ]]; then
@@ -247,6 +270,7 @@ jobs:
         needs: [start-review, finish-pr-review]
         if: >-
             always() && !cancelled() &&
+            needs.start-review.outputs.commit-hashes != '[]' &&
             (inputs.requested_commit_review || needs.finish-pr-review.outputs.should-review-commits == 'true')
         runs-on: ubuntu-latest
         timeout-minutes: 30
@@ -373,6 +397,7 @@ jobs:
 
             - name: Post to report-generation service
               env:
+                  API_KEY: ${{ secrets.vulcan_api_key }}
                   ARTIFACT_ID: ${{ steps.upload-artifact.outputs.artifact-id }}
                   PULL_NUM: ${{ github.event.pull_request.number || github.event.issue.number }}
                   REPO_NAME: ${{ github.event.repository.name }}
@@ -380,7 +405,7 @@ jobs:
                   RUN_ID: ${{ github.run_id }}
               run: |
                   args="repo_owner=$REPO_OWNER&repo_name=$REPO_NAME&pull_num=$PULL_NUM&run_id=$RUN_ID&artifact_id=$ARTIFACT_ID"
-                  curl -X POST $CURL_POST_OPTIONS "https://$GOOGLE_CLOUD_LOCATION-$GOOGLE_CLOUD_PROJECT.cloudfunctions.net/load_artifact?$args"
+                  curl -X POST $CURL_POST_OPTIONS -H "Authorization: Bearer $API_KEY" "https://$GOOGLE_CLOUD_LOCATION-$GOOGLE_CLOUD_PROJECT.cloudfunctions.net/load_artifact?$args"
 
     finish-commit-review:
         needs: [start-review, finish-pr-review, commit-review]
@@ -395,6 +420,7 @@ jobs:
             - name: Fetch commit review report
               id: fetch-commit-report
               env:
+                  API_KEY: ${{ secrets.vulcan_api_key }}
                   GITHUB_TOKEN: ${{ github.token }}
                   PULL_NUM: ${{ github.event.pull_request.number || github.event.issue.number }}
                   REPO_NAME: ${{ github.event.repository.name }}
@@ -403,5 +429,5 @@ jobs:
                   RUN_ID: ${{ github.run_id }}
               run: |
                   args="repo_owner=$REPO_OWNER&repo_name=$REPO_NAME&pull_num=$PULL_NUM&run_id=$RUN_ID"
-                  report=$(curl $CURL_GET_OPTIONS "https://$GOOGLE_CLOUD_LOCATION-$GOOGLE_CLOUD_PROJECT.cloudfunctions.net/make_commit_report?$args")
+                  report=$(curl $CURL_GET_OPTIONS -H "Authorization: Bearer $API_KEY" "https://$GOOGLE_CLOUD_LOCATION-$GOOGLE_CLOUD_PROJECT.cloudfunctions.net/make_commit_report?$args")
                   gh issue comment "$PULL_NUM" --repo "$REPOSITORY" --body "$report"
