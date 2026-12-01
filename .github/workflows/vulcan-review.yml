@@ -80,7 +80,7 @@ jobs:
                       );
 
                       // Check which commits have never been reviewed.
-                      const api_url = process.env.API_URL + `?repo_owner=${REPO_OWNER}&repo_name=${REPO_NAME}&pull_num=${PULL_NUM}`;
+                      const api_url = process.env.API_URL + `?repo_owner=${process.env.REPO_OWNER}&repo_name=${process.env.REPO_NAME}&pull_num=${process.env.PULL_NUM}`;
                       const { commits: unreviewed } = await fetch(api_url, {
                           method: 'POST',
                           headers: {
