@@ -59,7 +59,7 @@ jobs:
               uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # ratchet:actions/github-script@v9
               env:
                   API_KEY: ${{ secrets.vulcan_api_key }}
-                  API_URL: https://$GOOGLE_CLOUD_LOCATION-$GOOGLE_CLOUD_PROJECT.cloudfunctions.net/filter_reviewed_commits
+                  API_URL: https://${{ env.GOOGLE_CLOUD_LOCATION }}-${{ env.GOOGLE_CLOUD_PROJECT }}.cloudfunctions.net/filter_reviewed_commits
                   PULL_NUM: ${{ github.event.pull_request.number || github.event.issue.number }}
                   REPO_NAME: ${{ github.event.repository.name }}
                   REPO_OWNER: ${{ github.repository_owner }}
