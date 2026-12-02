@@ -81,7 +81,7 @@ jobs:
 
                       // Check which commits have never been reviewed.
                       const api_url = process.env.API_URL + `?repo_owner=${process.env.REPO_OWNER}&repo_name=${process.env.REPO_NAME}&pull_num=${process.env.PULL_NUM}`;
-                      const { commits: unreviewed } = await fetch(api_url, {
+                      const response = await fetch(api_url, {
                           method: 'POST',
                           headers: {
                               'Authorization': 'Bearer ' + process.env.API_KEY,
@@ -91,6 +91,13 @@ jobs:
                               commits: commits.map(x => x.sha)
                           })
                       });
+                      if (!response.ok) {
+                          throw new Error(`Commit filter failed: HTTP ${response.status}`);
+                      }
+                      const { commits: unreviewed } = await response.json();
+                      if (!Array.isArray(unreviewed)) {
+                          throw new Error('Invalid commit filter response');
+                      }
 
                       // Enforce a limit of 50 commits to review.
                       // This is necessary to avoid exceeding the 256 limit
